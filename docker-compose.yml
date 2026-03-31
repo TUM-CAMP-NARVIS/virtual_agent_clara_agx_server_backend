@@ -34,7 +34,7 @@ services:
     networks:
       - va_net
     healthcheck:
-      test: ["CMD", "python3", "-c", "import websocket; ws = websocket.create_connection('ws://localhost:${STT_CONTROL_PORT:-8011}', timeout=5); ws.close()"]
+      test: ["CMD-SHELL", "python3 -c \"import websocket; ws = websocket.create_connection('ws://localhost:${STT_CONTROL_PORT:-8011}', timeout=5); ws.close()\""]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -75,7 +75,7 @@ services:
     networks:
       - va_net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${LLM_PORT:-13333}/health"]
+      test: ["CMD-SHELL", "curl -f http://localhost:${LLM_PORT:-13333}/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -108,7 +108,7 @@ services:
     networks:
       - va_net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${TTS_PORT:-8880}/docs"]
+      test: ["CMD-SHELL", "curl -f http://localhost:${TTS_PORT:-8880}/docs"]
       interval: 30s
       timeout: 10s
       retries: 3

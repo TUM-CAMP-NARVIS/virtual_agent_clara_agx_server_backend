@@ -66,32 +66,11 @@ RUN pip3 install --no-cache-dir \
 # Download spacy model
 RUN python3 -m spacy download en_core_web_sm || true
 
-# Create launch script inline (build context is va_pipeline, not sources)
-RUN cat > /app/launch.sh << 'LAUNCH_EOF'
-#!/bin/bash
-set -e
+# Verify PyTorch installed correctly
+RUN python3 -c "import torch; print('PyTorch installed:', torch.__version__)"
 
-TTS_PORT="${TTS_PORT:-8880}"
-TTS_DEFAULT_VOICE="${TTS_DEFAULT_VOICE:-af_heart}"
-
-echo "Starting TTS server (Kokoro-FastAPI)..."
-echo "  Port: ${TTS_PORT}"
-echo "  Default voice: ${TTS_DEFAULT_VOICE}"
-
-# Check if PyTorch has CUDA access
-python3 -c "import torch; print(f'PyTorch {torch.__version__}, CUDA available: {torch.cuda.is_available()}')"
-
-cd /app/kokoro-fastapi
-
-# Set environment variables for Kokoro-FastAPI
-export KOKORO_DEFAULT_VOICE="${TTS_DEFAULT_VOICE}"
-export USE_GPU=true
-export DEVICE="cuda"
-
-exec uvicorn api.src.main:app \
-    --host 0.0.0.0 \
-    --port "${TTS_PORT}"
-LAUNCH_EOF
+# Copy launch script (build context is va_pipeline/)
+COPY services/tts/launch.sh /app/launch.sh
 RUN chmod +x /app/launch.sh
 
 # Kokoro models are cached/downloaded at first run

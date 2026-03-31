@@ -1,0 +1,17 @@
+# Environment
+.env
+
+# Models (large binary files)
+models/llm/*.gguf
+models/tts/*.pth
+models/tts/*.onnx
+
+# Docker build cache
+.docker-cache/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store

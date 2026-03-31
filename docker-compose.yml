@@ -1,0 +1,124 @@
+# ═══════════════════════════════════════════════════════
+# VA Pipeline — STT + LLM + TTS
+# NVIDIA Clara AGX (arm64 + CUDA)
+# ═══════════════════════════════════════════════════════
+
+services:
+  # ── Speech-to-Text ──────────────────────────────────
+  va-stt:
+    build:
+      context: ../sources
+      dockerfile: ../va_pipeline/services/stt/Dockerfile
+      args:
+        CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+    image: va-stt:latest
+    container_name: va-stt
+    restart: unless-stopped
+    environment:
+      - STT_MODEL=${STT_MODEL:-large-v2}
+      - STT_REALTIME_MODEL=${STT_REALTIME_MODEL:-tiny.en}
+      - STT_LANGUAGE=${STT_LANGUAGE:-en}
+      - STT_CONTROL_PORT=${STT_CONTROL_PORT:-8011}
+      - STT_DATA_PORT=${STT_DATA_PORT:-8012}
+    ports:
+      - "${STT_CONTROL_PORT:-8011}:${STT_CONTROL_PORT:-8011}"
+      - "${STT_DATA_PORT:-8012}:${STT_DATA_PORT:-8012}"
+    volumes:
+      - stt-cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    networks:
+      - va_net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import websocket; ws = websocket.create_connection('ws://localhost:${STT_CONTROL_PORT:-8011}', timeout=5); ws.close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  # ── Large Language Model ────────────────────────────
+  va-llm:
+    build:
+      context: ../sources
+      dockerfile: ../va_pipeline/services/llm/Dockerfile
+      args:
+        CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+    image: va-llm:latest
+    container_name: va-llm
+    restart: unless-stopped
+    command: >
+      -m /models/llm/${LLM_MODEL:-Qwen3.5-4B-Q4_K_M.gguf}
+      -mm /models/llm/${LLM_MMPROJ:-mmproj-F16.gguf}
+      -t ${LLM_THREADS:--1}
+      -np ${LLM_PARALLEL_CLIENTS:-1}
+      -c ${LLM_CONTEXT_SIZE:-4096}
+      -b ${LLM_BATCH_SIZE:-512}
+      -ngl ${LLM_GPU_LAYERS:-99}
+      -fa ${LLM_FLASH_ATTENTION:-off}
+      --port ${LLM_PORT:-13333}
+      --host 0.0.0.0
+      --verbose
+    ports:
+      - "${LLM_PORT:-13333}:${LLM_PORT:-13333}"
+    volumes:
+      - ${MODELS_DIR:-./models}:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    networks:
+      - va_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${LLM_PORT:-13333}/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # ── Text-to-Speech ──────────────────────────────────
+  va-tts:
+    build:
+      context: .
+      dockerfile: services/tts/Dockerfile
+      args:
+        CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+    image: va-tts:latest
+    container_name: va-tts
+    restart: unless-stopped
+    environment:
+      - TTS_PORT=${TTS_PORT:-8880}
+      - TTS_DEFAULT_VOICE=${TTS_DEFAULT_VOICE:-af_heart}
+    ports:
+      - "${TTS_PORT:-8880}:${TTS_PORT:-8880}"
+    volumes:
+      - tts-cache:/root/.cache
+      - tts-voices:/app/kokoro-fastapi/api/src/voices
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+    networks:
+      - va_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:${TTS_PORT:-8880}/docs"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+volumes:
+  stt-cache:
+  tts-cache:
+  tts-voices:
+
+networks:
+  va_net:
+    driver: bridge

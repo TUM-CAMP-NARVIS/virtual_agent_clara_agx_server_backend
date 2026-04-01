@@ -43,7 +43,8 @@ RUN cd /build/ct2/python && \
     pip3 wheel . --no-deps -w /build/ct2-wheel
 
 # ── Runtime Stage ─────────────────────────────────────
-FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU_VERSION}
+# Use cudnn-runtime for cuDNN 9 (needed by JetPack PyTorch)
+FROM nvidia/cuda:${CUDA_VERSION}-cudnn-runtime-ubuntu${UBUNTU_VERSION}
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -54,6 +55,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     portaudio19-dev \
     libsndfile1 \
+    libopenblas0 \
+    libcusparselt0 \
     git \
     && rm -rf /var/lib/apt/lists/*
 
@@ -66,14 +69,11 @@ ENV LD_LIBRARY_PATH="/opt/ctranslate2/lib:${LD_LIBRARY_PATH}"
 ENV CMAKE_PREFIX_PATH="/opt/ctranslate2:${CMAKE_PREFIX_PATH}"
 RUN pip3 install --no-cache-dir /tmp/ct2-wheel/*.whl && rm -rf /tmp/ct2-wheel
 
-# Install PyTorch (for Silero VAD) — try CUDA first since it now works on aarch64
-RUN pip3 install --no-cache-dir \
-    "torch>=2.1.0" \
-    "torchaudio>=2.1.0" \
-    --index-url https://download.pytorch.org/whl/cu126 \
-    || pip3 install --no-cache-dir \
-    "torch>=2.1.0" "torchaudio>=2.1.0" \
-    --index-url https://download.pytorch.org/whl/cpu
+# Install PyTorch (for Silero VAD) — use NVIDIA JetPack wheel for SM 7.5 support
+RUN pip3 install --no-cache-dir "numpy<2.0.0" && \
+    pip3 install --no-cache-dir --no-deps \
+    "https://developer.download.nvidia.com/compute/redist/jp/v61/pytorch/torch-2.5.0a0+872d972e41.nv24.08.17622132-cp310-cp310-linux_aarch64.whl" && \
+    pip3 install --no-cache-dir typing_extensions filelock sympy networkx jinja2
 
 # Install faster-whisper and other STT dependencies
 RUN pip3 install --no-cache-dir \

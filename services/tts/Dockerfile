@@ -46,6 +46,7 @@ RUN pip3 install --no-cache-dir \
     "fastapi>=0.115.0" \
     "uvicorn>=0.34.0" \
     "pydantic>=2.10.0" \
+    "pydantic-settings>=2.0.0" \
     "numpy>=1.26.0" \
     "scipy>=1.14.0" \
     "soundfile>=0.13.0" \

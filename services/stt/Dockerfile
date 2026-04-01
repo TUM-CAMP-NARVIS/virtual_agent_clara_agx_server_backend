@@ -1,12 +1,47 @@
 # syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════
 # STT Service — RealtimeSTT with faster-whisper (GPU)
-# CTranslate2 handles GPU inference, PyTorch CPU for VAD
+# CTranslate2 built from source for aarch64 CUDA support
 # ═══════════════════════════════════════════════════════
 
 ARG CUDA_VERSION=12.6.0
 ARG UBUNTU_VERSION=22.04
 
+# ── Build Stage: CTranslate2 with CUDA ───────────────
+FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION} AS ct2-builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    git \
+    python3 \
+    python3-pip \
+    python3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install --no-cache-dir pybind11
+
+# Build CTranslate2 v4.4.0 with CUDA
+RUN git clone --depth 1 --branch v4.4.0 https://github.com/OpenNMT/CTranslate2.git /build/ct2
+WORKDIR /build/ct2
+RUN mkdir build && cd build && \
+    cmake .. \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DWITH_CUDA=ON \
+      -DWITH_CUDNN=ON \
+      -DWITH_MKL=OFF \
+      -DWITH_OPENBLAS=OFF \
+      -DCMAKE_INSTALL_PREFIX=/opt/ctranslate2 && \
+    make -j$(nproc) && \
+    make install
+
+# Build Python bindings
+RUN cd /build/ct2/python && \
+    pip3 wheel . --no-deps -w /build/ct2-wheel
+
+# ── Runtime Stage ─────────────────────────────────────
 FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU_VERSION}
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -23,18 +58,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install PyTorch CPU-only (used only for Silero VAD, lightweight)
-# aarch64 CUDA PyTorch wheels are not available from standard index
-RUN pip3 install --no-cache-dir \
-    torch==2.3.0 \
-    torchaudio==2.3.0 \
-    --index-url https://download.pytorch.org/whl/cpu
+# Install CTranslate2 from our CUDA-enabled build
+COPY --from=ct2-builder /opt/ctranslate2 /opt/ctranslate2
+COPY --from=ct2-builder /build/ct2-wheel /tmp/ct2-wheel
+ENV LD_LIBRARY_PATH="/opt/ctranslate2/lib:${LD_LIBRARY_PATH}"
+ENV CMAKE_PREFIX_PATH="/opt/ctranslate2:${CMAKE_PREFIX_PATH}"
+RUN pip3 install --no-cache-dir /tmp/ct2-wheel/*.whl && rm -rf /tmp/ct2-wheel
 
-# Install CTranslate2 — aarch64 wheel from PyPI includes CUDA support
-# via dynamic linking to container's CUDA libraries.
-# Pin <4.5.0 for cuDNN 8 compatibility.
+# Install PyTorch (for Silero VAD) — try CUDA first since it now works on aarch64
 RUN pip3 install --no-cache-dir \
-    "ctranslate2>=4.0.0,<4.5.0"
+    "torch>=2.1.0" \
+    "torchaudio>=2.1.0" \
+    --index-url https://download.pytorch.org/whl/cu126 \
+    || pip3 install --no-cache-dir \
+    "torch>=2.1.0" "torchaudio>=2.1.0" \
+    --index-url https://download.pytorch.org/whl/cpu
 
 # Install faster-whisper and other STT dependencies
 RUN pip3 install --no-cache-dir \

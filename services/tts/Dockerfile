@@ -41,31 +41,20 @@ RUN pip3 install --no-cache-dir \
 # ── Kokoro-FastAPI ────────────────────────────────────
 RUN git clone --depth 1 https://github.com/remsky/Kokoro-FastAPI.git /app/kokoro-fastapi
 
-# Install Kokoro-FastAPI dependencies
-RUN pip3 install --no-cache-dir \
-    "fastapi>=0.115.0" \
-    "uvicorn>=0.34.0" \
-    "pydantic>=2.10.0" \
-    "pydantic-settings>=2.0.0" \
-    "numpy>=1.26.0" \
-    "scipy>=1.14.0" \
-    "soundfile>=0.13.0" \
-    "kokoro>=0.9.4" \
-    "spacy>=3.8.0" \
-    "click>=8.0.0" \
-    "python-dotenv>=1.0.0" \
-    "openai>=1.59.0" \
-    "requests>=2.32.0" \
-    "loguru>=0.7.0" \
-    "pydub>=0.25.0" \
-    "mutagen>=1.47.0" \
-    "inflect>=7.0.0" \
-    "text2num>=2.5.0" \
-    "sqlalchemy>=2.0.0" \
-    "aiofiles>=24.1.0"
-
-# Download spacy model
-RUN python3 -m spacy download en_core_web_sm || true
+# Install Kokoro-FastAPI from its pyproject.toml (excludes torch, we have ours)
+RUN cd /app/kokoro-fastapi && \
+    pip3 install --no-cache-dir --no-deps . && \
+    pip3 install --no-cache-dir \
+    "fastapi==0.115.6" "uvicorn==0.34.0" "click>=8.0.0" \
+    "pydantic==2.10.4" "pydantic-settings==2.7.0" "python-dotenv==1.0.1" \
+    "sqlalchemy==2.0.27" "numpy>=1.26.0" "scipy==1.14.1" \
+    "soundfile==0.13.0" "regex==2024.11.6" "aiofiles==23.2.1" \
+    "tqdm==4.67.1" "requests==2.32.3" "munch==4.0.0" "tiktoken==0.8.0" \
+    "loguru==0.7.3" "openai>=1.59.6" "pydub>=0.25.1" "matplotlib>=3.10.0" \
+    "mutagen>=1.47.0" "psutil>=6.1.1" "espeakng-loader==0.2.4" \
+    "kokoro==0.9.4" "misaki[en]==0.9.4" "spacy==3.8.5" \
+    "inflect>=7.5.0" "phonemizer-fork>=3.3.2" "av>=14.2.0" "text2num>=2.5.1" \
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
 # Verify PyTorch installed correctly
 RUN python3 -c "import torch; print('PyTorch installed:', torch.__version__)"

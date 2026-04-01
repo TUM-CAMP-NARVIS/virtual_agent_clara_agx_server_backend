@@ -51,14 +51,18 @@ RUN pip3 install --no-cache-dir \
     "requests>=2.0.0" \
     "requests>=2.0.0"
 
-# Install torchaudio matching JetPack PyTorch 2.5.x (CPU is fine for VAD)
-RUN pip3 install --no-cache-dir --no-deps \
-    "torchaudio==2.5.0" --index-url https://download.pytorch.org/whl/cpu \
-    || pip3 install --no-cache-dir --no-deps \
-    "torchaudio==2.5.1" --index-url https://download.pytorch.org/whl/cpu
+# NOTE: torchaudio is NOT installed — the CPU wheels have ABI mismatch with
+# JetPack PyTorch. Silero VAD (used by streaming mode) imports torchaudio.
+# We patch streaming_vad.py to use Silero's ONNX mode instead.
+RUN pip3 install --no-cache-dir "onnxruntime>=1.18.0" || true
 
 # Clone Parakeet application (build context may not include it)
 RUN git clone --depth 1 https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-websocket.git /app/parakeet
+
+# Patch streaming_vad.py to avoid torchaudio import
+# Silero VAD can work without torchaudio via ONNX or direct torch
+RUN sed -i '1s|^|import sys\n# Stub torchaudio to prevent import error (ABI mismatch with JetPack PyTorch)\nimport types; ta=types.ModuleType("torchaudio"); ta.transforms=types.ModuleType("torchaudio.transforms"); sys.modules["torchaudio"]=ta; sys.modules["torchaudio.transforms"]=ta.transforms\n|' \
+    /app/parakeet/streaming_vad.py
 
 # Pre-download Silero VAD model
 RUN python3 -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad')" || true

@@ -82,6 +82,8 @@ RUN sed -i 's|default_config = MODEL_CONFIGS\["parakeet-tdt-0.6b-v3"\]|default_c
     sed -i 's|model_name not in MODEL_CONFIGS:|model_name not in MODEL_CONFIGS or model_name == "parakeet-tdt-0.6b-v3":|' \
     /app/parakeet/app.py && \
     sed -i 's|model_name = "parakeet-tdt-0.6b-v3"|model_name = "istupakov/parakeet-tdt-0.6b-v3-onnx"|g' \
+    /app/parakeet/app.py && \
+    sed -i 's|Loading default Parakeet TDT 0.6B V3 ONNX model with INT8 quantization|Loading default Parakeet TDT 0.6B V3 ONNX model (FP32)|' \
     /app/parakeet/app.py
 
 ENV HF_HOME=/app/parakeet/models

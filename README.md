@@ -247,8 +247,7 @@ va_pipeline/
 ├── docker-compose.yml        # Service orchestration
 ├── services/
 │   ├── stt/
-│   │   ├── Dockerfile        # Multi-stage: CTranslate2 CUDA build + runtime
-│   │   └── launch.sh         # Reference copy of entrypoint script
+│   │   └── Dockerfile        # Parakeet TDT with ONNX Runtime (CPU on RTX 6000, GPU on A6000)
 │   ├── llm/
 │   │   └── Dockerfile        # Multi-stage: LlamaLib arm64 CUDA build + runtime
 │   └── tts/
@@ -356,33 +355,101 @@ const bool has_avx512() { return false; }
 
 The test binary links against `libcuda.so.1`, which is only available at runtime (provided by nvidia-container-runtime), not at Docker build time.
 
-### ONNX Runtime GPU on aarch64
+### STT on Clara AGX (RTX 6000, SM 7.5) — CPU inference
 
-**Problem**: The standard `onnxruntime-gpu` pip package does not have aarch64 wheels.
+The STT service (Parakeet) runs on CPU on the Clara AGX because both `onnxruntime-gpu` (from Jetson AI Lab, v1.23.0) and standard PyTorch aarch64 CUDA wheels only include kernels for SM 8.0+. The RTX 6000 (Turing, SM 7.5) is not supported.
 
-**Solution**: NVIDIA's Jetson AI Lab provides pre-built `onnxruntime-gpu` for aarch64 with CUDA 12.6:
+Parakeet is specifically optimized for fast CPU inference (~20x realtime), so transcription latency is still acceptable for real-time conversation.
 
-```
-https://pypi.jetson-ai-lab.io/jp6/cu126/
-  onnxruntime_gpu-1.23.0-cp310-cp310-linux_aarch64.whl
-```
-
-This wheel provides `CUDAExecutionProvider` and `TensorrtExecutionProvider`, enabling full GPU acceleration for ONNX models including the Parakeet STT model.
-
-### torchaudio ABI mismatch on aarch64
-
-**Problem**: Standard `torchaudio` pip wheels are compiled against official PyTorch releases. The JetPack PyTorch wheel (`torch-2.5.0a0+...nv24.08`) has a different ABI, causing `undefined symbol` errors when importing torchaudio.
-
-**Fix**: A stub `torchaudio` package is created in the STT Dockerfile that provides the minimum interface needed by Silero VAD without linking to the incompatible library. This allows the WebSocket streaming VAD to function while avoiding the ABI mismatch.
+See the [Migrating to Clara AGX Orin](#migrating-stt-to-gpu-on-clara-agx-orin) section below for how to enable GPU inference on the Orin platform.
 
 ### Parakeet STT — why not Whisper/CTranslate2?
 
 The original plan used RealtimeSTT (faster-whisper + CTranslate2). On aarch64, CTranslate2's pip wheel is CPU-only, and building the Python bindings from source proved problematic due to pybind11/header coupling. The Parakeet alternative was chosen because:
 
-1. **GPU inference works** — ONNX Runtime GPU has pre-built aarch64 wheels from Jetson AI Lab
-2. **Better performance** — Parakeet claims ~20x realtime even on CPU, faster still on GPU
+1. **Fast CPU inference** — ~20x realtime, no GPU needed for acceptable latency
+2. **GPU-ready** — ONNX Runtime GPU works on SM 8.0+ (Orin's RTX A6000)
 3. **Compatible** — the Unity client supports both Whisper and Parakeet STT handlers
 4. **Simpler** — no C++ source compilation needed, just pip installs
+
+## Migrating STT to GPU on Clara AGX Orin
+
+The RTX A6000 on Clara AGX Orin is Ampere (SM 8.6), which is supported by both `onnxruntime-gpu` and standard PyTorch aarch64 CUDA wheels. To enable GPU-accelerated STT:
+
+### Step 1: Update `services/stt/Dockerfile`
+
+Make three changes:
+
+**1a. Switch base image from Ubuntu to CUDA + cuDNN:**
+
+```dockerfile
+# Before (CPU):
+FROM ubuntu:${UBUNTU_VERSION}
+
+# After (GPU):
+FROM nvidia/cuda:${CUDA_VERSION}-cudnn-runtime-ubuntu${UBUNTU_VERSION}
+```
+
+**1b. Add CUDA system packages to the apt install:**
+
+```dockerfile
+# Add these packages to the apt-get install line:
+    libcusparselt0 \
+    cuda-cupti-12-6 \
+```
+
+**1c. Switch onnxruntime to onnxruntime-gpu:**
+
+```dockerfile
+# Before (CPU):
+RUN pip3 install --no-cache-dir "onnxruntime>=1.18.0"
+
+# After (GPU) — use Jetson AI Lab wheel:
+RUN pip3 install --no-cache-dir \
+    "https://pypi.jetson-ai-lab.io/jp6/cu126/+f/e1e/9e3dc2f4d5551/onnxruntime_gpu-1.23.0-cp310-cp310-linux_aarch64.whl"
+```
+
+**1d. (Optional) Switch to INT8 model for faster GPU inference:**
+
+Remove or comment out the `sed` commands that force FP32 (lines 73-84 in the current Dockerfile). The INT8 model's CUDA Cast kernels work on SM 8.0+.
+
+### Step 2: Update `docker-compose.yml`
+
+Uncomment the GPU reservation for va-stt:
+
+```yaml
+  va-stt:
+    # ...
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+```
+
+### Step 3: Rebuild and test
+
+```bash
+docker compose build va-stt
+docker compose up -d va-stt
+docker compose logs va-stt --tail 20
+# Should show: "Using providers: ['CUDAExecutionProvider']"
+```
+
+### TTS on Orin — simplified PyTorch
+
+On Orin, the TTS Dockerfile can be simplified: replace the JetPack PyTorch wheel with the standard index:
+
+```dockerfile
+# Before (Clara AGX, JetPack wheel for SM 7.5):
+RUN pip3 install --no-cache-dir --no-deps \
+    "https://developer.download.nvidia.com/compute/redist/jp/v61/pytorch/torch-2.5.0a0+..."
+
+# After (Orin, standard wheel for SM 8.0+):
+RUN pip3 install --no-cache-dir "torch>=2.1.0" --index-url https://download.pytorch.org/whl/cu126
+```
+
+The `libcusparselt0`, `cuda-cupti-12-6`, and `numpy<2` requirements can likely also be dropped with a newer PyTorch version.
 
 ## Troubleshooting
 
@@ -411,7 +478,7 @@ The arch list must include your GPU's SM version (e.g., `sm_75` for RTX 6000).
 Parakeet models are downloaded from HuggingFace on first run (~640 MB for INT8). They're cached in a Docker volume (`stt-models`) so subsequent starts are fast.
 
 ### Build takes very long
-CUDA compilation on arm64 is slow (~40-60 min per service with CUDA kernels). The LLM and STT services both compile CUDA code. Subsequent builds are faster due to Docker layer caching — only changed layers rebuild.
+CUDA compilation on arm64 is slow (~40-60 min for the LLM service which compiles LlamaLib C++ with CUDA). STT and TTS are pip-install-only (~15 min each). Subsequent builds are faster due to Docker layer caching.
 
 ## References
 

@@ -53,16 +53,19 @@ RUN pip3 install --no-cache-dir \
 
 # NOTE: torchaudio is NOT installed — the CPU wheels have ABI mismatch with
 # JetPack PyTorch. Silero VAD (used by streaming mode) imports torchaudio.
-# We patch streaming_vad.py to use Silero's ONNX mode instead.
-RUN pip3 install --no-cache-dir "onnxruntime>=1.18.0" || true
+# We create a torchaudio stub module instead.
 
 # Clone Parakeet application (build context may not include it)
 RUN git clone --depth 1 https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-websocket.git /app/parakeet
 
-# Patch streaming_vad.py to avoid torchaudio import
-# Silero VAD can work without torchaudio via ONNX or direct torch
-RUN sed -i '1s|^|import sys\n# Stub torchaudio to prevent import error (ABI mismatch with JetPack PyTorch)\nimport types; ta=types.ModuleType("torchaudio"); ta.transforms=types.ModuleType("torchaudio.transforms"); sys.modules["torchaudio"]=ta; sys.modules["torchaudio.transforms"]=ta.transforms\n|' \
-    /app/parakeet/streaming_vad.py
+# Create torchaudio stub package (ABI mismatch with JetPack PyTorch)
+# Silero VAD imports torchaudio but only uses it for audio transforms
+# which are not needed in the streaming pipeline (raw PCM input)
+RUN mkdir -p /usr/local/lib/python3.10/dist-packages/torchaudio && \
+    printf 'class Compose:\n    def __init__(self, *a, **k): pass\n    def __call__(self, x): return x\n' \
+    > /usr/local/lib/python3.10/dist-packages/torchaudio/transforms.py && \
+    printf 'from . import transforms\ndef load(*a, **k): raise NotImplementedError("torchaudio stub")\ndef save(*a, **k): raise NotImplementedError("torchaudio stub")\n' \
+    > /usr/local/lib/python3.10/dist-packages/torchaudio/__init__.py
 
 # Pre-download Silero VAD model
 RUN python3 -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad')" || true

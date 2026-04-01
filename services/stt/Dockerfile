@@ -73,6 +73,17 @@ RUN python3 -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad'
 # Model cache directory
 RUN mkdir -p /app/parakeet/models
 
+# Use FP32 model as default — INT8 quantized model's CUDA Cast kernels
+# don't have SM 7.5 (Turing) support in this onnxruntime build
+RUN sed -i 's|default_config = MODEL_CONFIGS\["parakeet-tdt-0.6b-v3"\]|default_config = MODEL_CONFIGS["istupakov/parakeet-tdt-0.6b-v3-onnx"]|' \
+    /app/parakeet/app.py && \
+    sed -i 's|model_cache\["parakeet-tdt-0.6b-v3"\] = asr_model|model_cache["istupakov/parakeet-tdt-0.6b-v3-onnx"] = asr_model|' \
+    /app/parakeet/app.py && \
+    sed -i 's|model_name not in MODEL_CONFIGS:|model_name not in MODEL_CONFIGS or model_name == "parakeet-tdt-0.6b-v3":|' \
+    /app/parakeet/app.py && \
+    sed -i 's|model_name = "parakeet-tdt-0.6b-v3"|model_name = "istupakov/parakeet-tdt-0.6b-v3-onnx"|g' \
+    /app/parakeet/app.py
+
 ENV HF_HOME=/app/parakeet/models
 ENV HF_HUB_CACHE=/app/parakeet/models
 ENV HF_HUB_DISABLE_SYMLINKS_WARNING=true

@@ -75,7 +75,7 @@ services:
     networks:
       - va_net
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:${LLM_PORT:-13333}/health"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:${LLM_PORT:-13333}/v1/models || curl -sf http://localhost:${LLM_PORT:-13333}/"]
       interval: 30s
       timeout: 10s
       retries: 3

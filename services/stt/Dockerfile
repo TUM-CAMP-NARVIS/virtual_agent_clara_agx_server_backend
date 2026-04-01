@@ -78,8 +78,13 @@ RUN pip3 install --no-cache-dir \
     "websocket-client>=1.8.0" \
     "openwakeword>=0.4.0" \
     "soundfile>=0.13.0" \
-    "tqdm>=4.66.0" \
-    "pvporcupine==1.9.5"
+    "tqdm>=4.66.0"
+
+# pvporcupine doesn't support aarch64 — create a stub module
+# (only needed for optional wake word detection, not used in our config)
+RUN mkdir -p /usr/local/lib/python3.10/dist-packages/pvporcupine && \
+    printf 'class Porcupine:\n    def __init__(self, *args, **kwargs): raise NotImplementedError("pvporcupine stub")\ndef create(*args, **kwargs): raise NotImplementedError("pvporcupine stub")\n' \
+    > /usr/local/lib/python3.10/dist-packages/pvporcupine/__init__.py
 
 # Copy RealtimeSTT library and server (build context is ../sources)
 COPY RealtimeSTT-docker/RealtimeSTT /app/RealtimeSTT

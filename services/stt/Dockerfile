@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip3 install --no-cache-dir pybind11
+RUN pip3 install --no-cache-dir pybind11 "numpy<2.0.0"
 
 # Build CTranslate2 v4.4.0 with CUDA
 RUN git clone --depth 1 --recurse-submodules --branch v4.4.0 https://github.com/OpenNMT/CTranslate2.git /build/ct2
@@ -38,13 +38,13 @@ RUN mkdir build && cd build && \
     make -j$(nproc) && \
     make install
 
-# Build Python bindings (setup.py reads CTranslate2_ROOT for include/lib paths)
+# Install Python bindings (reads CTranslate2_ROOT for include/lib paths)
 ENV CTranslate2_ROOT=/opt/ctranslate2
+ENV LD_LIBRARY_PATH="/opt/ctranslate2/lib:${LD_LIBRARY_PATH}"
 RUN cd /build/ct2/python && \
-    pip3 wheel . --no-deps -w /build/ct2-wheel
+    pip3 install . --no-deps --no-build-isolation
 
 # ── Runtime Stage ─────────────────────────────────────
-# Use cudnn-runtime for cuDNN 9 (needed by JetPack PyTorch)
 FROM nvidia/cuda:${CUDA_VERSION}-cudnn-runtime-ubuntu${UBUNTU_VERSION}
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -59,19 +59,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libopenblas0 \
     libcusparselt0 \
     cuda-cupti-12-6 \
+    libgomp1 \
     git \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Install CTranslate2 from our CUDA-enabled build
+# Copy CTranslate2 libraries and Python package from builder
 COPY --from=ct2-builder /opt/ctranslate2 /opt/ctranslate2
-COPY --from=ct2-builder /build/ct2-wheel /tmp/ct2-wheel
+COPY --from=ct2-builder /usr/local/lib/python3.10/dist-packages/ctranslate2 /usr/local/lib/python3.10/dist-packages/ctranslate2
 ENV LD_LIBRARY_PATH="/opt/ctranslate2/lib:${LD_LIBRARY_PATH}"
-ENV CMAKE_PREFIX_PATH="/opt/ctranslate2:${CMAKE_PREFIX_PATH}"
-RUN pip3 install --no-cache-dir /tmp/ct2-wheel/*.whl && rm -rf /tmp/ct2-wheel
 
-# Install PyTorch (for Silero VAD) — use NVIDIA JetPack wheel for SM 7.5 support
+# Install PyTorch — use NVIDIA JetPack wheel for SM 7.5 (Turing) support
 RUN pip3 install --no-cache-dir "numpy<2.0.0" && \
     pip3 install --no-cache-dir --no-deps \
     "https://developer.download.nvidia.com/compute/redist/jp/v61/pytorch/torch-2.5.0a0+872d972e41.nv24.08.17622132-cp310-cp310-linux_aarch64.whl" && \
@@ -87,7 +86,6 @@ RUN pip3 install --no-cache-dir \
     "websockets>=14.1" \
     "websocket-client>=1.8.0" \
     "openwakeword>=0.4.0" \
-    "numpy<2.0.0" \
     "soundfile>=0.13.0" \
     "tqdm>=4.66.0"
 
@@ -97,7 +95,7 @@ COPY RealtimeSTT-docker/RealtimeSTT_server /app/RealtimeSTT_server
 
 ENV PYTHONPATH="/app:${PYTHONPATH}"
 
-# Create launch script inline (launch.sh is outside the build context)
+# Create launch script
 COPY <<'EOF' /app/launch.sh
 #!/bin/bash
 set -e

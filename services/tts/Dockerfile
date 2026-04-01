@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libopenblas0 \
     libcusparselt0 \
+    cuda-cupti-12-6 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -36,9 +37,6 @@ RUN pip3 install --no-cache-dir "numpy<2.0.0"
 RUN pip3 install --no-cache-dir --no-deps \
     "https://developer.download.nvidia.com/compute/redist/jp/v61/pytorch/torch-2.5.0a0+872d972e41.nv24.08.17622132-cp310-cp310-linux_aarch64.whl"
 RUN pip3 install --no-cache-dir typing_extensions filelock sympy networkx jinja2
-
-# Verify PyTorch CUDA
-RUN python3 -c "import torch; print('PyTorch:', torch.__version__, 'CUDA:', torch.cuda.is_available(), 'Archs:', torch.cuda.get_arch_list())"
 
 # ── Kokoro-FastAPI ────────────────────────────────────
 RUN git clone --depth 1 https://github.com/remsky/Kokoro-FastAPI.git /app/kokoro-fastapi

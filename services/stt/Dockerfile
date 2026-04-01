@@ -57,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsndfile1 \
     libopenblas0 \
     libcusparselt0 \
+    cuda-cupti-12-6 \
     git \
     && rm -rf /var/lib/apt/lists/*
 

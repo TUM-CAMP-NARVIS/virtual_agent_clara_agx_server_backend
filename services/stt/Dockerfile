@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip3 install --no-cache-dir pybind11
 
 # Build CTranslate2 v4.4.0 with CUDA
-RUN git clone --depth 1 --branch v4.4.0 https://github.com/OpenNMT/CTranslate2.git /build/ct2
+RUN git clone --depth 1 --recurse-submodules --branch v4.4.0 https://github.com/OpenNMT/CTranslate2.git /build/ct2
 WORKDIR /build/ct2
 RUN mkdir build && cd build && \
     cmake .. \

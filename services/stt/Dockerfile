@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════
 # STT Service — RealtimeSTT with faster-whisper (GPU)
 # CTranslate2 handles GPU inference, PyTorch CPU for VAD
@@ -14,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     python3-pip \
     python3-dev \
+    build-essential \
     portaudio19-dev \
     libsndfile1 \
     git \
@@ -55,7 +57,7 @@ COPY RealtimeSTT-docker/RealtimeSTT_server /app/RealtimeSTT_server
 ENV PYTHONPATH="/app:${PYTHONPATH}"
 
 # Create launch script inline (launch.sh is outside the build context)
-RUN cat > /app/launch.sh << 'LAUNCH_EOF'
+COPY <<'EOF' /app/launch.sh
 #!/bin/bash
 set -e
 
@@ -78,8 +80,7 @@ exec python3 /app/RealtimeSTT_server/stt_server.py \
     -l "${STT_LANGUAGE}" \
     -c "${STT_CONTROL_PORT}" \
     -d "${STT_DATA_PORT}"
-LAUNCH_EOF
-
+EOF
 RUN chmod +x /app/launch.sh
 
 # Whisper models are cached in this volume

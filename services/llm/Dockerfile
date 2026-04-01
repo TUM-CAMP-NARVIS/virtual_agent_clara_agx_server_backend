@@ -23,28 +23,24 @@ WORKDIR /build
 # Copy LlamaLib source (build context is ../sources)
 COPY LlamaLib/ /build/LlamaLib/
 
-# Apply arm64 patch: skip x86 FeatureDetector on aarch64
+# Apply all arm64 patches in a single layer:
+# 1. Skip x86 FeatureDetector compilation on aarch64
+# 2. Skip x86 archchecker linkage on aarch64
+# 3. Fix platform_name() to return "linux-arm64" instead of "linux-x64"
+# 4. Provide stub has_avx* functions (return false on aarch64)
+# 5. Add stub to CMake build
 WORKDIR /build/LlamaLib
-RUN sed -i 's|if(CMAKE_SYSTEM_NAME STREQUAL "Windows" OR CMAKE_SYSTEM_NAME STREQUAL "Linux")|if((CMAKE_SYSTEM_NAME STREQUAL "Windows" OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64\|AMD64\|i[3-6]86")|' \
-    third_party/CMakeLists.txt
-RUN sed -i 's|if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")|if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64\|AMD64\|i[3-6]86")|' \
-    src/CMakeLists.txt
-
-# Patch LLM_runtime.cpp: guard has_avx* calls with aarch64 check
-# On aarch64, there are no AVX variants — skip CPU arch detection entirely
-RUN sed -i 's|#if defined(_WIN32) || defined(__linux__)\n        if (has_avx512|#if (defined(_WIN32) || defined(__linux__)) \&\& !defined(__aarch64__)\n        if (has_avx512|' \
-    src/LLM_runtime.cpp || true
-# Simpler approach: provide stub has_avx functions for aarch64
-RUN echo '#ifdef __aarch64__' > /build/LlamaLib/src/archchecker_stub.cpp && \
-    echo 'extern "C" {' >> /build/LlamaLib/src/archchecker_stub.cpp && \
-    echo 'const bool has_avx() { return false; }' >> /build/LlamaLib/src/archchecker_stub.cpp && \
-    echo 'const bool has_avx2() { return false; }' >> /build/LlamaLib/src/archchecker_stub.cpp && \
-    echo 'const bool has_avx512() { return false; }' >> /build/LlamaLib/src/archchecker_stub.cpp && \
-    echo '}' >> /build/LlamaLib/src/archchecker_stub.cpp && \
-    echo '#endif' >> /build/LlamaLib/src/archchecker_stub.cpp
-# Add stub to CMake build: append to runtime library sources
-RUN sed -i '/add_library(${lib_name} ${lib_type} LLM_runtime.cpp/s|LLM_runtime.cpp|LLM_runtime.cpp archchecker_stub.cpp|' \
-    src/CMakeLists.txt
+RUN set -e && \
+    sed -i 's|if(CMAKE_SYSTEM_NAME STREQUAL "Windows" OR CMAKE_SYSTEM_NAME STREQUAL "Linux")|if((CMAKE_SYSTEM_NAME STREQUAL "Windows" OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64\|AMD64\|i[3-6]86")|' \
+        third_party/CMakeLists.txt && \
+    sed -i 's|if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")|if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64\|AMD64\|i[3-6]86")|' \
+        src/CMakeLists.txt && \
+    sed -i 's|return "linux-x64"|return "linux-arm64"|' \
+        src/LLM_runtime.cpp && \
+    printf '#ifdef __aarch64__\nextern "C" {\nconst bool has_avx() { return false; }\nconst bool has_avx2() { return false; }\nconst bool has_avx512() { return false; }\n}\n#endif\n' \
+        > src/archchecker_stub.cpp && \
+    sed -i '/add_library(${lib_name} ${lib_type} LLM_runtime.cpp/s|LLM_runtime.cpp|LLM_runtime.cpp archchecker_stub.cpp|' \
+        src/CMakeLists.txt
 
 # Build LlamaLib with CUDA support for arm64
 RUN mkdir -p /build/output && \

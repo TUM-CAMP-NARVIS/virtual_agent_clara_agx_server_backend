@@ -32,6 +32,7 @@ RUN mkdir build && cd build && \
       -DWITH_CUDA=ON \
       -DWITH_CUDNN=ON \
       -DWITH_MKL=OFF \
+      -DOPENMP_RUNTIME=COMP \
       -DWITH_OPENBLAS=OFF \
       -DCMAKE_INSTALL_PREFIX=/opt/ctranslate2 && \
     make -j$(nproc) && \

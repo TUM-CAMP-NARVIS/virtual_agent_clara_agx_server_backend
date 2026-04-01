@@ -19,12 +19,11 @@ Unity Client (external)
     v              v               v
  ┌──────┐    ┌──────────┐    ┌──────┐
  │ STT  │    │   LLM    │    │ TTS  │
- │:8011 │    │  :13333  │    │:8880 │
- │:8012 │    │          │    │      │
+ │:5092 │    │  :13333  │    │:8880 │
  └──────┘    └──────────┘    └──────┘
-   WebSocket    HTTP/REST     HTTP/REST
-   (control     (llama.cpp    (OpenAI TTS
-    + data)      compat.)      compat.)
+  WebSocket     HTTP/REST     HTTP/REST
+  + REST API    (llama.cpp    (OpenAI TTS
+  (Parakeet)     compat.)      compat.)
 ```
 
 All three services run as independent Docker containers on a shared network, each with GPU access via the NVIDIA container runtime.
@@ -50,10 +49,9 @@ docker run --rm --gpus all nvidia/cuda:12.6.0-runtime-ubuntu22.04 nvidia-smi
 git clone git@github.com:TUM-CAMP-NARVIS/virtual_agent_clara_agx_server_backend.git va_pipeline
 cd va_pipeline
 
-# Clone source repositories (required for building STT and LLM)
+# Clone LlamaLib source (required for building LLM service)
 mkdir -p ../sources
 git clone --recurse-submodules https://github.com/stytim/LlamaLib.git ../sources/LlamaLib
-git clone --recurse-submodules https://github.com/stytim/RealtimeSTT-docker.git ../sources/RealtimeSTT-docker
 ```
 
 ### 2. Configure
@@ -79,8 +77,8 @@ docker compose build
 
 # Or build individually:
 docker compose build va-llm   # ~40 min (compiles LlamaLib C++ with CUDA)
-docker compose build va-stt   # ~50 min (compiles CTranslate2 C++ with CUDA)
-docker compose build va-tts   # ~15 min (pip installs only)
+docker compose build va-stt   # ~15 min (pip installs, ONNX model downloaded on first run)
+docker compose build va-tts   # ~15 min (pip installs, Kokoro model downloaded on first run)
 ```
 
 ### 5. Run
@@ -122,15 +120,22 @@ All configuration is in `.env`. Copy `.env.example` and adjust as needed.
 | `CUDA_VERSION` | `12.6.0` | CUDA version for base Docker images |
 | `UBUNTU_VERSION` | `22.04` | Ubuntu version for base Docker images |
 
-### STT Service (RealtimeSTT / faster-whisper)
+### STT Service (Parakeet TDT 0.6B v3 / ONNX)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `STT_MODEL` | `large-v2` | Whisper model for final transcription. Options: `tiny`, `tiny.en`, `base`, `base.en`, `small`, `small.en`, `medium`, `medium.en`, `large-v1`, `large-v2`, or a HuggingFace model ID |
-| `STT_REALTIME_MODEL` | `tiny.en` | Whisper model for real-time preview transcription (should be fast) |
-| `STT_LANGUAGE` | `en` | Language code (e.g., `en`, `de`). Empty string = auto-detect |
-| `STT_CONTROL_PORT` | `8011` | WebSocket port for control commands (JSON) |
-| `STT_DATA_PORT` | `8012` | WebSocket port for audio data and transcription output |
+| `STT_PORT` | `5092` | HTTP + WebSocket server port |
+
+Parakeet exposes multiple endpoints:
+- **REST**: `POST /v1/audio/transcriptions` (OpenAI-compatible)
+- **WebSocket streaming**: `ws://HOST:5092/ws/audio/{session_id}` + `ws://HOST:5092/ws/events/{session_id}`
+- **Health**: `GET /health`
+- **Web UI**: `http://HOST:5092/`
+
+Three model variants available at runtime (selectable per request):
+- `parakeet-tdt-0.6b-v3` — INT8 quantized (default, fastest)
+- `istupakov/parakeet-tdt-0.6b-v3-onnx` — FP32
+- `grikdotnet/parakeet-tdt-0.6b-fp16` — FP16
 
 ### LLM Service (LlamaLib)
 
@@ -176,7 +181,7 @@ All three services share the GPU. Typical VRAM usage:
 
 | Component | VRAM |
 |-----------|------|
-| STT (faster-whisper large-v2) | ~2-3 GB |
+| STT (Parakeet TDT 0.6B ONNX) | ~1-2 GB |
 | LLM (Qwen 3.5 4B Q4) | ~3 GB |
 | TTS (Kokoro) | ~1-2 GB |
 | **Total** | **~6-8 GB** |
@@ -185,12 +190,14 @@ The RTX 6000 (24 GB) has ample headroom. Even with the 9B model (~6 GB), total u
 
 ## Service Details
 
-### STT — RealtimeSTT with faster-whisper
+### STT — Parakeet TDT 0.6B v3
 
-- **Protocol**: Dual WebSocket — control port (JSON commands/settings) + data port (audio streaming/transcription)
-- **Engine**: faster-whisper backed by CTranslate2
-- **VAD**: Silero VAD (voice activity detection) + WebRTC VAD
-- **GPU status**: CTranslate2 runs on CPU on aarch64 (see [Platform Notes](#ctranslate2-cuda-on-aarch64) below). PyTorch (for Silero VAD) runs on GPU via JetPack wheel.
+- **Protocol**: REST API (OpenAI-compatible) + WebSocket (streaming with real-time VAD)
+- **Engine**: ONNX Runtime with CUDA Execution Provider
+- **Model**: NVIDIA Parakeet TDT 0.6B v3 (25 languages, INT8/FP16/FP32 variants)
+- **VAD**: Silero VAD (voice activity detection) for WebSocket streaming mode
+- **GPU**: Full CUDA acceleration via `onnxruntime-gpu` from NVIDIA Jetson AI Lab
+- **Performance**: ~20x realtime on GPU
 
 ### LLM — LlamaLib (custom llama.cpp server)
 
@@ -349,30 +356,33 @@ const bool has_avx512() { return false; }
 
 The test binary links against `libcuda.so.1`, which is only available at runtime (provided by nvidia-container-runtime), not at Docker build time.
 
-### CTranslate2 CUDA on aarch64
+### ONNX Runtime GPU on aarch64
 
-**Problem**: The CTranslate2 pip wheel for aarch64 is CPU-only — no CUDA support. The Python bindings cannot be easily built separately from the C++ library due to header/linkage coupling.
+**Problem**: The standard `onnxruntime-gpu` pip package does not have aarch64 wheels.
 
-**Current status**: The STT Dockerfile builds CTranslate2 C++ with CUDA from source and installs the CPU Python wheel from pip. The library overlay approach was attempted but the Python extension's internal bindings don't pick up the CUDA-enabled shared library. STT currently uses CPU inference for Whisper.
+**Solution**: NVIDIA's Jetson AI Lab provides pre-built `onnxruntime-gpu` for aarch64 with CUDA 12.6:
 
-**Impact**: Whisper transcription runs on CPU. For short VAD-triggered utterances this is acceptable. LLM and TTS both run on GPU.
+```
+https://pypi.jetson-ai-lab.io/jp6/cu126/
+  onnxruntime_gpu-1.23.0-cp310-cp310-linux_aarch64.whl
+```
 
-**Future options**:
-- Build CTranslate2 C++ and Python together in a single stage (needs correct pybind11 setup)
-- Switch to PyTorch-based Whisper (`openai-whisper`) using the JetPack wheel for GPU inference
-- Use HuggingFace `transformers` Whisper pipeline with PyTorch CUDA
+This wheel provides `CUDAExecutionProvider` and `TensorrtExecutionProvider`, enabling full GPU acceleration for ONNX models including the Parakeet STT model.
 
-### pvporcupine on aarch64
+### torchaudio ABI mismatch on aarch64
 
-**Problem**: The `pvporcupine` wake word detection library does not support aarch64 Linux. It's imported at module level in RealtimeSTT's `audio_recorder.py`, causing an immediate crash even when wake words are not used.
+**Problem**: Standard `torchaudio` pip wheels are compiled against official PyTorch releases. The JetPack PyTorch wheel (`torch-2.5.0a0+...nv24.08`) has a different ABI, causing `undefined symbol` errors when importing torchaudio.
 
-**Fix**: A stub Python module is created in the Dockerfile that provides the expected API but raises `NotImplementedError` if actually called. Wake word detection is not used in our configuration.
+**Fix**: A stub `torchaudio` package is created in the STT Dockerfile that provides the minimum interface needed by Silero VAD without linking to the incompatible library. This allows the WebSocket streaming VAD to function while avoiding the ABI mismatch.
 
-### OpenMP runtime for CTranslate2
+### Parakeet STT — why not Whisper/CTranslate2?
 
-**Problem**: CTranslate2's CMake defaults to Intel OpenMP (`libiomp5`), which doesn't exist on aarch64.
+The original plan used RealtimeSTT (faster-whisper + CTranslate2). On aarch64, CTranslate2's pip wheel is CPU-only, and building the Python bindings from source proved problematic due to pybind11/header coupling. The Parakeet alternative was chosen because:
 
-**Fix**: Build with `-DOPENMP_RUNTIME=COMP` to use GCC's OpenMP implementation (`libgomp`).
+1. **GPU inference works** — ONNX Runtime GPU has pre-built aarch64 wheels from Jetson AI Lab
+2. **Better performance** — Parakeet claims ~20x realtime even on CPU, faster still on GPU
+3. **Compatible** — the Unity client supports both Whisper and Parakeet STT handlers
+4. **Simpler** — no C++ source compilation needed, just pip installs
 
 ## Troubleshooting
 
@@ -398,7 +408,7 @@ docker run --rm --gpus all --entrypoint python3 va-tts:latest -c \
 The arch list must include your GPU's SM version (e.g., `sm_75` for RTX 6000).
 
 ### STT: Model download slow
-Whisper models are downloaded on first run to a Docker volume. The `large-v2` model is ~3 GB. Use `STT_MODEL=tiny.en` for faster initial testing.
+Parakeet models are downloaded from HuggingFace on first run (~640 MB for INT8). They're cached in a Docker volume (`stt-models`) so subsequent starts are fast.
 
 ### Build takes very long
 CUDA compilation on arm64 is slow (~40-60 min per service with CUDA kernels). The LLM and STT services both compile CUDA code. Subsequent builds are faster due to Docker layer caching — only changed layers rebuild.
@@ -407,7 +417,7 @@ CUDA compilation on arm64 is slow (~40-60 min per service with CUDA kernels). Th
 
 - [agent-pipeline-minimal](https://github.com/stytim/agent-pipeline-minimal) — Unity client (vlm branch)
 - [LlamaLib](https://github.com/stytim/LlamaLib) — Custom LLM server
-- [RealtimeSTT-docker](https://github.com/stytim/RealtimeSTT-docker) — STT server
+- [Parakeet TDT FastAPI WebSocket](https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-websocket) — STT server
 - [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) — TTS server
 - [NVIDIA JetPack PyTorch](https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform/index.html)
 

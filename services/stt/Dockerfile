@@ -78,7 +78,8 @@ RUN pip3 install --no-cache-dir \
     "websocket-client>=1.8.0" \
     "openwakeword>=0.4.0" \
     "soundfile>=0.13.0" \
-    "tqdm>=4.66.0"
+    "tqdm>=4.66.0" \
+    "pvporcupine==1.9.5"
 
 # Copy RealtimeSTT library and server (build context is ../sources)
 COPY RealtimeSTT-docker/RealtimeSTT /app/RealtimeSTT

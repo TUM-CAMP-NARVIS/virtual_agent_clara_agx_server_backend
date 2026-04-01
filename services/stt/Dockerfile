@@ -49,15 +49,13 @@ RUN pip3 install --no-cache-dir \
     "openai>=1.0.0" \
     "psutil>=5.0.0" \
     "requests>=2.0.0" \
-    "torchaudio" \
-    || pip3 install --no-cache-dir \
-    "onnx-asr[hub]>=0.10.0" \
-    "uvicorn[standard]>=0.20.0" \
-    "fastapi>=0.95.0" \
-    "flask>=3.0.0" \
-    "openai>=1.0.0" \
-    "psutil>=5.0.0" \
     "requests>=2.0.0"
+
+# Install torchaudio matching JetPack PyTorch 2.5.x (CPU is fine for VAD)
+RUN pip3 install --no-cache-dir --no-deps \
+    "torchaudio==2.5.0" --index-url https://download.pytorch.org/whl/cpu \
+    || pip3 install --no-cache-dir --no-deps \
+    "torchaudio==2.5.1" --index-url https://download.pytorch.org/whl/cpu
 
 # Clone Parakeet application (build context may not include it)
 RUN git clone --depth 1 https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-websocket.git /app/parakeet

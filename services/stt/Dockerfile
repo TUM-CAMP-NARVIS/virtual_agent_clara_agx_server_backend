@@ -39,7 +39,9 @@ RUN mkdir build && cd build && \
     make install
 
 # Build Python bindings
+ENV CTranslate2_ROOT=/opt/ctranslate2
 RUN cd /build/ct2/python && \
+    CMAKE_PREFIX_PATH=/opt/ctranslate2 \
     pip3 wheel . --no-deps -w /build/ct2-wheel
 
 # ── Runtime Stage ─────────────────────────────────────

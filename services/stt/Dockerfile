@@ -8,7 +8,7 @@ ARG CUDA_VERSION=12.6.0
 ARG UBUNTU_VERSION=22.04
 
 # ── Build Stage: CTranslate2 with CUDA ───────────────
-FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION} AS ct2-builder
+FROM nvidia/cuda:${CUDA_VERSION}-cudnn-devel-ubuntu${UBUNTU_VERSION} AS ct2-builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 

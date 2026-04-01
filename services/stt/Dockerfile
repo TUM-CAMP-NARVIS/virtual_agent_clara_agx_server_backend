@@ -60,8 +60,12 @@ RUN git clone --depth 1 https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-w
 RUN pip3 install --no-cache-dir \
     "torchaudio>=2.1.0" --index-url https://download.pytorch.org/whl/cpu
 
+# Patch streaming_vad.py to trust torch hub repo (avoid interactive prompt)
+RUN sed -i "s|torch_hub_load(\"snakers4/silero-vad\", \"silero_vad\")|torch_hub_load(\"snakers4/silero-vad\", \"silero_vad\", trust_repo=True)|" \
+    /app/parakeet/streaming_vad.py
+
 # Pre-download Silero VAD model
-RUN python3 -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad')" || true
+RUN python3 -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad', trust_repo=True)" || true
 
 # Model cache directory
 RUN mkdir -p /app/parakeet/models
@@ -83,6 +87,8 @@ ENV HF_HOME=/app/parakeet/models
 ENV HF_HUB_CACHE=/app/parakeet/models
 ENV HF_HUB_DISABLE_SYMLINKS_WARNING=true
 ENV PYTHONUNBUFFERED=1
+# Trust torch hub repos without interactive prompt
+ENV TORCH_HUB_FORCE_RELOAD=0
 
 VOLUME /app/parakeet/models
 

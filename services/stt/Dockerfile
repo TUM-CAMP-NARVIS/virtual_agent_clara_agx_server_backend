@@ -6,7 +6,9 @@
 ARG CUDA_VERSION=12.6.0
 ARG UBUNTU_VERSION=22.04
 
-FROM nvidia/cuda:${CUDA_VERSION}-cudnn-runtime-ubuntu${UBUNTU_VERSION}
+# Use plain Ubuntu — Parakeet runs on CPU (onnxruntime-gpu lacks SM 7.5 kernels).
+# On Orin (SM 8.6+), switch to nvidia/cuda cudnn-runtime + onnxruntime-gpu.
+FROM ubuntu:${UBUNTU_VERSION}
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -18,8 +20,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libsndfile1 \
     libopenblas0 \
-    libcusparselt0 \
-    cuda-cupti-12-6 \
     curl \
     git \
     && rm -rf /var/lib/apt/lists/*
@@ -29,16 +29,14 @@ WORKDIR /app
 # Install numpy<2 first (required by JetPack PyTorch wheel)
 RUN pip3 install --no-cache-dir "numpy<2.0.0"
 
-# Install onnxruntime-gpu from NVIDIA Jetson AI Lab (aarch64 + CUDA 12.6)
-RUN pip3 install --no-cache-dir \
-    "https://pypi.jetson-ai-lab.io/jp6/cu126/+f/e1e/9e3dc2f4d5551/onnxruntime_gpu-1.23.0-cp310-cp310-linux_aarch64.whl" \
-    || pip3 install --no-cache-dir onnxruntime-gpu --extra-index-url https://pypi.jetson-ai-lab.io/jp6/cu126/
+# onnxruntime-gpu from Jetson AI Lab (v1.23.0) lacks SM 7.5 (Turing) kernels.
+# Use CPU onnxruntime instead — Parakeet is optimized for CPU (~20x realtime).
+# On Orin (SM 8.6+), switch to onnxruntime-gpu for CUDA acceleration.
+RUN pip3 install --no-cache-dir "onnxruntime>=1.18.0"
 
-# Install PyTorch — NVIDIA JetPack wheel for SM 7.5 (Turing) support
-# Required by Silero VAD (used in streaming mode)
-RUN pip3 install --no-cache-dir --no-deps \
-    "https://developer.download.nvidia.com/compute/redist/jp/v61/pytorch/torch-2.5.0a0+872d972e41.nv24.08.17622132-cp310-cp310-linux_aarch64.whl" && \
-    pip3 install --no-cache-dir typing_extensions filelock sympy networkx jinja2
+# Install PyTorch CPU (for Silero VAD in streaming mode)
+RUN pip3 install --no-cache-dir \
+    "torch>=2.1.0" --index-url https://download.pytorch.org/whl/cpu
 
 # Install Parakeet application dependencies
 RUN pip3 install --no-cache-dir \
@@ -58,14 +56,9 @@ RUN pip3 install --no-cache-dir \
 # Clone Parakeet application (build context may not include it)
 RUN git clone --depth 1 https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-websocket.git /app/parakeet
 
-# Create torchaudio stub package (ABI mismatch with JetPack PyTorch)
-# Silero VAD imports torchaudio but only uses it for audio transforms
-# which are not needed in the streaming pipeline (raw PCM input)
-RUN mkdir -p /usr/local/lib/python3.10/dist-packages/torchaudio && \
-    printf 'class Compose:\n    def __init__(self, *a, **k): pass\n    def __call__(self, x): return x\n' \
-    > /usr/local/lib/python3.10/dist-packages/torchaudio/transforms.py && \
-    printf 'from . import transforms\ndef load(*a, **k): raise NotImplementedError("torchaudio stub")\ndef save(*a, **k): raise NotImplementedError("torchaudio stub")\n' \
-    > /usr/local/lib/python3.10/dist-packages/torchaudio/__init__.py
+# Install torchaudio (CPU, for Silero VAD streaming mode)
+RUN pip3 install --no-cache-dir \
+    "torchaudio>=2.1.0" --index-url https://download.pytorch.org/whl/cpu
 
 # Pre-download Silero VAD model
 RUN python3 -c "import torch; torch.hub.load('snakers4/silero-vad', 'silero_vad')" || true

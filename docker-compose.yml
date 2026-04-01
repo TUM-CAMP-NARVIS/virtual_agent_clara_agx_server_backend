@@ -19,11 +19,13 @@ services:
       - "${STT_PORT:-5092}:5092"
     volumes:
       - stt-models:/app/parakeet/models
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: [gpu]
+    # No GPU reservation — Parakeet runs on CPU (onnxruntime-gpu lacks SM 7.5).
+    # On Orin, uncomment deploy section and switch Dockerfile to onnxruntime-gpu.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - capabilities: [gpu]
     networks:
       - va_net
     healthcheck:

@@ -4,28 +4,21 @@
 # ═══════════════════════════════════════════════════════
 
 services:
-  # ── Speech-to-Text ──────────────────────────────────
+  # ── Speech-to-Text (Parakeet TDT 0.6B) ──────────────
   va-stt:
     build:
-      context: ../sources
-      dockerfile: ../va_pipeline/services/stt/Dockerfile
+      context: .
+      dockerfile: services/stt/Dockerfile
       args:
         CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
         UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
     image: va-stt:latest
     container_name: va-stt
     restart: unless-stopped
-    environment:
-      - STT_MODEL=${STT_MODEL:-large-v2}
-      - STT_REALTIME_MODEL=${STT_REALTIME_MODEL:-tiny.en}
-      - STT_LANGUAGE=${STT_LANGUAGE:-en}
-      - STT_CONTROL_PORT=${STT_CONTROL_PORT:-8011}
-      - STT_DATA_PORT=${STT_DATA_PORT:-8012}
     ports:
-      - "${STT_CONTROL_PORT:-8011}:${STT_CONTROL_PORT:-8011}"
-      - "${STT_DATA_PORT:-8012}:${STT_DATA_PORT:-8012}"
+      - "${STT_PORT:-5092}:5092"
     volumes:
-      - stt-cache:/root/.cache
+      - stt-models:/app/parakeet/models
     deploy:
       resources:
         reservations:
@@ -34,7 +27,7 @@ services:
     networks:
       - va_net
     healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import websocket; ws = websocket.create_connection('ws://localhost:${STT_CONTROL_PORT:-8011}', timeout=5); ws.close()\""]
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:5092/health')\""]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -119,7 +112,7 @@ services:
       start_period: 120s
 
 volumes:
-  stt-cache:
+  stt-models:
   tts-cache:
   tts-voices:
   tts-models:

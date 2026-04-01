@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════
 # STT Service — RealtimeSTT with faster-whisper (GPU)
-# CTranslate2 built from source for aarch64 CUDA support
+# CTranslate2 C++ built from source for CUDA, Python from pip
 # ═══════════════════════════════════════════════════════
 
 ARG CUDA_VERSION=12.6.0
 ARG UBUNTU_VERSION=22.04
 
-# ── Build Stage: CTranslate2 with CUDA ───────────────
+# ── Build Stage: CTranslate2 C++ library with CUDA ───
 FROM nvidia/cuda:${CUDA_VERSION}-cudnn-devel-ubuntu${UBUNTU_VERSION} AS ct2-builder
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -16,14 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
     git \
-    python3 \
-    python3-pip \
-    python3-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip3 install --no-cache-dir pybind11 "numpy<2.0.0"
-
-# Build CTranslate2 v4.4.0 with CUDA
+# Build only the C++ library (no Python bindings)
 RUN git clone --depth 1 --recurse-submodules --branch v4.4.0 https://github.com/OpenNMT/CTranslate2.git /build/ct2
 WORKDIR /build/ct2
 RUN mkdir build && cd build && \
@@ -37,12 +32,6 @@ RUN mkdir build && cd build && \
       -DCMAKE_INSTALL_PREFIX=/opt/ctranslate2 && \
     make -j$(nproc) && \
     make install
-
-# Install Python bindings (reads CTranslate2_ROOT for include/lib paths)
-ENV CTranslate2_ROOT=/opt/ctranslate2
-ENV LD_LIBRARY_PATH="/opt/ctranslate2/lib:${LD_LIBRARY_PATH}"
-RUN cd /build/ct2/python && \
-    pip3 install . --no-deps --no-build-isolation
 
 # ── Runtime Stage ─────────────────────────────────────
 FROM nvidia/cuda:${CUDA_VERSION}-cudnn-runtime-ubuntu${UBUNTU_VERSION}
@@ -65,14 +54,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Copy CTranslate2 libraries and Python package from builder
-COPY --from=ct2-builder /opt/ctranslate2 /opt/ctranslate2
-COPY --from=ct2-builder /usr/local/lib/python3.10/dist-packages/ctranslate2 /usr/local/lib/python3.10/dist-packages/ctranslate2
-ENV LD_LIBRARY_PATH="/opt/ctranslate2/lib:${LD_LIBRARY_PATH}"
+# Install CTranslate2 Python package from pip (CPU wheel for aarch64)
+# Then overlay with our CUDA-built C++ libraries
+RUN pip3 install --no-cache-dir "numpy<2.0.0" "ctranslate2==4.4.0"
+
+# Copy CUDA-built CTranslate2 libraries over the CPU ones
+COPY --from=ct2-builder /opt/ctranslate2/lib/*.so* /usr/local/lib/
+RUN ldconfig
 
 # Install PyTorch — use NVIDIA JetPack wheel for SM 7.5 (Turing) support
-RUN pip3 install --no-cache-dir "numpy<2.0.0" && \
-    pip3 install --no-cache-dir --no-deps \
+RUN pip3 install --no-cache-dir --no-deps \
     "https://developer.download.nvidia.com/compute/redist/jp/v61/pytorch/torch-2.5.0a0+872d972e41.nv24.08.17622132-cp310-cp310-linux_aarch64.whl" && \
     pip3 install --no-cache-dir typing_extensions filelock sympy networkx jinja2
 
@@ -122,7 +113,6 @@ exec python3 /app/RealtimeSTT_server/stt_server.py \
 EOF
 RUN chmod +x /app/launch.sh
 
-# Whisper models are cached in this volume
 VOLUME /root/.cache
 
 EXPOSE 8011 8012

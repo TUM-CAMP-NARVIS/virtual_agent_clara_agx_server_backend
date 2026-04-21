@@ -10,8 +10,8 @@ services:
       context: .
       dockerfile: services/stt/Dockerfile
       args:
-        CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
-        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+        CUDA_VERSION: ${CUDA_VERSION:-12.8.0}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-24.04}
     image: va-stt:latest
     container_name: va-stt
     restart: unless-stopped
@@ -41,11 +41,18 @@ services:
       context: ../sources
       dockerfile: ../va_pipeline/services/llm/Dockerfile
       args:
-        CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
-        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+        CUDA_VERSION: ${CUDA_VERSION:-12.8.0}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-24.04}
     image: va-llm:latest
     container_name: va-llm
     restart: unless-stopped
+    # va-tts must init its CUDA context BEFORE va-llm does. On Blackwell + torch
+    # 2.8 + CUDA 12.8, if llama.cpp initializes its CUDA context first, a
+    # subsequent PyTorch context on the same GPU silently returns garbage from
+    # reductions (torch.Tensor.max etc.), corrupting the kokoro warmup.
+    depends_on:
+      va-tts:
+        condition: service_healthy
     command: >
       -m /models/llm/${LLM_MODEL:-Qwen3.5-4B-Q4_K_M.gguf}
       -mm /models/llm/${LLM_MMPROJ:-mmproj-F16.gguf}
@@ -82,8 +89,8 @@ services:
       context: .
       dockerfile: services/tts/Dockerfile
       args:
-        CUDA_VERSION: ${CUDA_VERSION:-12.6.0}
-        UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
+        CUDA_VERSION: ${CUDA_VERSION:-12.8.0}
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-24.04}
     image: va-tts:latest
     container_name: va-tts
     restart: unless-stopped

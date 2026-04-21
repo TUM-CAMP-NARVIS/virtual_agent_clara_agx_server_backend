@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3.10 \
     python3-pip \
     python3-dev \
+    python3-venv \
     build-essential \
     ffmpeg \
     libsndfile1 \
@@ -24,22 +25,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
 
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
 WORKDIR /app
 
 # Install numpy<2 first (required by JetPack PyTorch wheel)
-RUN pip3 install --no-cache-dir "numpy<2.0.0"
+RUN pip install --no-cache-dir "numpy<2.0.0"
 
 # onnxruntime-gpu from Jetson AI Lab (v1.23.0) lacks SM 7.5 (Turing) kernels.
 # Use CPU onnxruntime instead — Parakeet is optimized for CPU (~20x realtime).
 # On Orin (SM 8.6+), switch to onnxruntime-gpu for CUDA acceleration.
-RUN pip3 install --no-cache-dir "onnxruntime>=1.18.0"
+RUN pip install --no-cache-dir "onnxruntime>=1.18.0"
 
 # Install PyTorch CPU (for Silero VAD in streaming mode)
-RUN pip3 install --no-cache-dir \
+RUN pip install --no-cache-dir \
     "torch>=2.1.0" --index-url https://download.pytorch.org/whl/cpu
 
 # Install Parakeet application dependencies
-RUN pip3 install --no-cache-dir \
+RUN pip install --no-cache-dir \
     "onnx-asr[hub]>=0.10.0" \
     "uvicorn[standard]>=0.20.0" \
     "fastapi>=0.95.0" \
@@ -57,7 +61,7 @@ RUN pip3 install --no-cache-dir \
 RUN git clone --depth 1 https://github.com/stytim/parakeet-tdt-0.6b-v3-fastapi-websocket.git /app/parakeet
 
 # Install torchaudio (CPU, for Silero VAD streaming mode)
-RUN pip3 install --no-cache-dir \
+RUN pip install --no-cache-dir \
     "torchaudio>=2.1.0" --index-url https://download.pytorch.org/whl/cpu
 
 # Patch streaming_vad.py to trust torch hub repo (avoid interactive prompt)
